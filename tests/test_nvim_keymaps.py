@@ -32,21 +32,38 @@ class NvimKeymapTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_select_all_empty_single_and_multiple_lines(self):
+    def test_copy_all_empty_single_and_multiple_lines(self):
         self.run_lua(
             f"dofile({json.dumps(str(KEYMAPS))})\n"
             + r"""
+local clipboard, register_type
+local writes = 0
+local function copy(lines, regtype)
+  clipboard = vim.deepcopy(lines)
+  register_type = regtype
+  writes = writes + 1
+end
+vim.g.clipboard = {
+  name = "test clipboard",
+  copy = { ["+"] = copy, ["*"] = function() error("Unexpected primary copy") end },
+  paste = { ["+"] = function() return { clipboard or { "" }, "V" } end },
+  cache_enabled = 0,
+}
 local function keys(input)
   vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(input, true, false, true), "xt", false)
 end
 for _, lines in ipairs({ { "" }, { "one" }, { "one", "two", "three" } }) do
   vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
   vim.api.nvim_win_set_cursor(0, { #lines, 0 })
+  local previous_writes = writes
   keys("<C-a>")
-  assert(vim.fn.mode() == "V", "Expected linewise visual mode")
-  assert(vim.fn.line("v") == 1, "Selection must start at first line")
-  assert(vim.fn.line(".") == #lines, "Selection must end at last line")
-  keys("<Esc>")
+  assert(writes == previous_writes + 1, "Expected clipboard copy")
+  local expected = vim.deepcopy(lines)
+  expected[#expected + 1] = ""
+  assert(vim.deep_equal(clipboard, expected), "Expected all lines in clipboard")
+  assert(register_type == "V", "Expected linewise copy")
+  assert(vim.fn.mode() == "n", "Copy must stay in normal mode")
+  assert(vim.deep_equal(vim.api.nvim_buf_get_lines(0, 0, -1, false), lines), "Copy changed buffer")
 end
 """
         )

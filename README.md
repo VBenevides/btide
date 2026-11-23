@@ -163,7 +163,7 @@ Middle-click (M3) a Neovim buffer tab to close that buffer. Unsaved changes use 
 
 Included language servers: `bashls`, `gopls`, `jsonls`, `lua_ls`, `marksman`, `pyright`, and `ruff`. Go and Python debugging use Delve and debugpy. Formatters and other tools are listed in `config/nvim-tools.json`. Inspect them with `:Lazy`, `:Mason`, `:LspInfo`, and `:ConformInfo`; add extras with `:LazyExtras`.
 
-Ctrl+a in normal mode selects all text in linewise visual mode, equivalent to `ggVG`. Ctrl+f searches the current buffer; Ctrl+h opens a whole-buffer substitution with confirmation.
+Ctrl+a in normal mode copies the entire buffer to the system clipboard using `:%y+`. Ctrl+f searches the current buffer; Ctrl+h opens a whole-buffer substitution with confirmation.
 
 The `d` operator discards deleted text in normal and visual modes, including `dd` for a line. It leaves the clipboard and yank registers unchanged. Use `y` or `"+y` to copy text before deletion.
 

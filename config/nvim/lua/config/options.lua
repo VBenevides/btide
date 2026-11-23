@@ -3,6 +3,9 @@
 -- Add any additional options here
 --
 
+-- Disable all Snacks animations (scroll, indent, dim, and others).
+vim.g.snacks_animate = false
+
 vim.opt.wrap = true
 vim.opt.linebreak = true
 vim.opt.breakindent = true

@@ -2,7 +2,7 @@
 -- Default keymaps that are always set: https://github.com/LazyVim/LazyVim/blob/main/lua/lazyvim/config/keymaps.lua
 -- Add any additional keymaps here
 
-vim.keymap.set("n", "<C-a>", "ggVG", { desc = "Select all text" })
+vim.keymap.set("n", "<C-a>", "<cmd>%y+<cr>", { desc = "Copy all text to clipboard" })
 
 -- Discard deleted text without changing the clipboard or yank registers.
 vim.keymap.set({ "n", "x" }, "d", '"_d', { desc = "Delete without copying" })
