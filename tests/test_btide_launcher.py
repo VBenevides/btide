@@ -78,7 +78,8 @@ class BtideLauncherTests(unittest.TestCase):
         script = self.root / "launch.sh"
         prefix = (
             "source " + shlex.quote(str(ROOT / "config/btide.sh")) + "\n"
-            '_TM_EDITOR_CMD="sleep 120"\n_TM_PI_CMD="sleep 120"\n'
+            '_tm_editor_cmd() { printf "sleep 120\\n"; }\n'
+            '_TM_PI_CMD="sleep 120"\n'
             '_TM_GIT_CMD="sleep 120"\n_TM_SHELL_CMD="sleep 120"\n_TM_RANGER_CMD="sleep 120"\n'
         )
         if executable:
@@ -265,10 +266,14 @@ class BtideLauncherTests(unittest.TestCase):
                     self.assertIn(
                         f"SHELL_RETURNED:{process.pid}:{process.pid}:0", output
                     )
-                    self.assertEqual(
-                        (self.home / ".config/btide/config.yml").read_text(),
-                        "open_separate_window: false\n",
-                    )
+                    settings = (self.home / ".config/btide/config.yml").read_text()
+                    for line in (
+                        "open_separate_window: false",
+                        "llm_command: spore",
+                        "tmux_config: true",
+                        "nvim_config: true",
+                    ):
+                        self.assertIn(line, settings)
                     self.assertFalse((self.project / "INJECTED").exists())
                     self.tmux("kill-server")
 
@@ -411,9 +416,10 @@ class BtideLauncherTests(unittest.TestCase):
         self.tmux("detach-client")
         self.assertEqual(process.wait(timeout=5), 0)
 
-    def test_btide_config_is_loaded_and_nouse_falls_back_on_new_server(self):
+    def test_btide_config_is_loaded_then_tmux_config_false_falls_back(self):
         config = self.home / ".config/btide/tmux.conf"
         config.parent.mkdir(parents=True)
+        settings = config.parent / "config.yml"
         content = (ROOT / "config/tmux/tmux.conf").read_text()
         fish = shutil.which("fish")
         if fish:
@@ -438,7 +444,7 @@ class BtideLauncherTests(unittest.TestCase):
                 self.assertEqual(process.wait(timeout=5), 0)
                 self.tmux("kill-server")
                 if expected == "btide":
-                    config.rename(config.with_name("tmux.conf.nouse"))
+                    settings.write_text("tmux_config: false\n")
         self.assertEqual(default.read_text(), "set -g @config_source personal\n")
 
     def test_executable_launches_without_sourcing_and_returns_to_original_shell(self):
@@ -540,14 +546,20 @@ class BtideLauncherTests(unittest.TestCase):
     def test_llm_command_default_is_created_and_custom_value_is_preserved(self):
         process, _ = self.start_shell(shutil.which("bash"), self.env)
         self.wait_client(process)
-        config = self.home / ".config/btide/config/llm-command"
-        self.assertEqual(config.read_text(), "spore\n")
+        config = self.home / ".config/btide/config.yml"
+        self.assertIn("llm_command: spore\n", config.read_text())
         self.tmux("detach-client")
         self.assertEqual(process.wait(timeout=5), 0)
-        config.write_text("other-harness --model example\n")
+        config.write_text(
+            config.read_text().replace(
+                "llm_command: spore\n", "llm_command: other-harness --model example\n"
+            )
+        )
         process, _ = self.start_shell(shutil.which("bash"), self.env)
         self.wait_client(process)
-        self.assertEqual(config.read_text(), "other-harness --model example\n")
+        self.assertIn(
+            "llm_command: other-harness --model example\n", config.read_text()
+        )
 
     def test_repair_renames_existing_pig_tab_without_restarting_it(self):
         process, _ = self.start_shell(shutil.which("bash"), self.env)
@@ -590,6 +602,9 @@ class BtideLauncherTests(unittest.TestCase):
         for content in (
             "open_separate_window: yes\n",
             "open_separate_window: false\nopen_separate_window: true\n",
+            "unknown_setting: true\n",
+            "llm_command:\n",
+            "not a setting\n",
         ):
             for shell in filter(None, (shutil.which("bash"), shutil.which("zsh"))):
                 with self.subTest(content=content, shell=shell):
@@ -604,3 +619,18 @@ class BtideLauncherTests(unittest.TestCase):
                         check=False,
                     )
                     self.assertNotEqual(result.returncode, 0)
+
+    def test_unreadable_configuration_does_not_create_session(self):
+        config = self.home / ".config/btide/config.yml"
+        config.mkdir(parents=True)
+        process, master = self.start_shell(shutil.which("bash"), self.env)
+        self.assertEqual(process.wait(timeout=5), 0)
+        self.assertIn("Cannot read BTIDE settings", self.read_output(master))
+        self.assertTrue(config.is_dir())
+        result = subprocess.run(
+            [self.real_tmux, "-L", self.socket, "list-sessions"],
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)

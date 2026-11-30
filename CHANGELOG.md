@@ -2,6 +2,26 @@
 
 Notable changes to BTIDE, a portable terminal IDE workspace.
 
+## [0.2.3] - 2026-11-30
+
+### Features
+
+- Put `open_separate_window`, `llm_command`, `tmux_config`, and `nvim_config` in `~/.config/btide/config.yml`. The first launch writes their defaults when the file does not exist.
+- Replace `.nouse` configuration choices with `tmux_config` and `nvim_config`. The next installation migrates old markers into `config.yml`.
+- Show a status message when pane navigation or zoom has no second pane. Keep navigation keys available to the LLM harness.
+- Show the Spore version after installation and when the installer reuses an existing executable.
+
+### Bugfixes
+
+- Stop creating the separate `config/llm-command` file. Continue to read an existing file when `llm_command` is absent.
+- Reject unknown keys, duplicate settings, and invalid lines during launch. Keep the settings file unchanged.
+- Support the launch settings parser under Bash and zsh.
+
+### Other
+
+- Document the settings and pane navigation behavior in `README.md`.
+- Add tests for configuration selection, legacy settings, invalid launch settings, and Spore version messages.
+
 ## [0.2.1] - 2026-11-13
 
 ### Features

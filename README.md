@@ -91,23 +91,37 @@ Spore is skipped when `~/.local/bin/spore` or `~/.spore/bin/spore` already exist
 | `config/kitty/kitty.conf` | `~/.config/btide/kitty.conf` copy, only with `--include kitty` |
 | `config/misc/MesloLGSNerdFontMono-Regular.ttf` | `~/.local/share/fonts/btide/`, only with `--include kitty` |
 
-Every install copies files. `--copy-config` is still accepted and has no effect.
+Every install copies files. `--copy-config` is still accepted and has no effect. `~/.config/btide/config.yml` holds your settings; BTIDE creates it on first launch and never overwrites it.
 
 Edit the installed copies, then run `update-project.py` to capture them, or edit the checkout and run `make install` again. Runtime, editor cache, and integrity receipts stay machine-local. BTIDE Neovim uses `NVIM_APPNAME=btide/nvim.conf`, keeping its data, cache, and state separate from normal Neovim.
 
-### Use your normal tmux or Neovim configuration
+### Settings
 
-Rename either BTIDE configuration to disable it independently:
+All user-facing settings live in one file, created on first launch:
 
-```bash
-mv ~/.config/btide/tmux.conf ~/.config/btide/tmux.conf.nouse
-mv ~/.config/btide/nvim.conf ~/.config/btide/nvim.conf.nouse
+```yaml
+# BTIDE settings, applied on the next launch.
+# One "key: value" per line; blank lines and # comments are ignored.
+open_separate_window: false
+llm_command: spore
+tmux_config: true
+nvim_config: true
 ```
 
-- Without `tmux.conf`, BTIDE loads `~/.tmux.conf` on the next server start.
-- Without the `nvim.conf` directory, the next managed Neovim launch uses `~/.config/nvim`.
-- Reinstallation preserves `.nouse` choices instead of recreating the disabled configuration.
-- Rename `.nouse` back to the original name to enable the BTIDE configuration again.
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `open_separate_window` | `false` | Open BTIDE in its own Kitty window in graphical sessions (needs `--include kitty`) |
+| `llm_command` | `spore` | Command the LLM tab runs |
+| `tmux_config` | `true` | Load `~/.config/btide/tmux.conf`; `false` loads `~/.tmux.conf` instead |
+| `nvim_config` | `true` | Use the bundled Neovim configuration; `false` uses `~/.config/nvim` |
+
+On/off keys accept `true` or `false` and may carry a trailing comment. `llm_command` takes the rest of the line verbatim, so a `#` in it belongs to the command. Values are trimmed. Unknown keys, duplicates, and invalid values stop the launch instead of being ignored, and the file itself is never rewritten.
+
+- `tmux_config: false` loads `~/.tmux.conf` on the next server start.
+- `nvim_config: false` makes the next managed Neovim launch use `~/.config/nvim`.
+- Reinstallation skips disabled configurations instead of recreating them, and `--check` accepts the result.
+
+Older versions disabled a configuration by renaming it to `*.nouse`. Those choices are migrated into `config.yml` by the next installation, and the renamed files can then be deleted.
 
 BTIDE uses its own tmux server (`tmux -L btide`), leaving ordinary tmux sessions alone. tmux reads its startup configuration only when the server starts. To change configuration sources, save your work, then run `btide kill-server`. This command stops **all BTIDE sessions and their running applications**, including sessions for other projects. The next `btide` launch loads the current configuration. Disabling the tmux config also disables its styling and extra bindings; the launcher still installs its managed-tab bindings.
 
@@ -126,13 +140,13 @@ btide
 | Alt+4 | Shell: user's default (`$SHELL`, or `/bin/sh` if unset) | First selection |
 | Alt+5 | Ranger | First selection |
 
-The LLM tab runs `spore` by default. BTIDE creates `~/.config/btide/config/llm-command` on launch. To use another harness, replace its contents with a shell command, for example:
+The LLM tab runs `llm_command`, which defaults to `spore`. Set it to any shell command, for example:
 
-```sh
-claude --model sonnet
+```yaml
+llm_command: claude --model sonnet
 ```
 
-Commands run with `/bin/sh` in the project directory and support arguments and shell quoting. Only put trusted commands in this file. Restart the LLM pane with prefix + `x` after a change. Successful exits restart the custom command; failures stay visible until you restart the pane. Empty or unreadable command files stop the pane. Custom commands never install PiG automatically.
+Commands run with `/bin/sh` in the project directory and support arguments and shell quoting. Only put trusted commands in this setting. Restart the LLM pane with prefix + `x` after a change. Successful exits restart the custom command; failures stay visible until you restart the pane. An empty `llm_command`, or an unparseable settings file, stops the launch. Custom commands never install Spore automatically. The older `~/.config/btide/config/llm-command` file is read only when `llm_command` is absent; move that value into `config.yml` when convenient.
 
 With the default `spore` command, BTIDE checks executable paths in order:
 
@@ -144,7 +158,9 @@ The download must succeed before execution. Installation failures remain visible
 
 Managed applications restart when they exit. The configured tmux prefix is Ctrl+b, which shows hints and enters prefix mode. Prefix + `x` restarts the current pane, `d` detaches, and `X` confirms closing the whole session. Alt+g and Alt+s open temporary lazygit and shell popups; Alt+z zooms a pane.
 
-In the LLM tab, Alt+Left, Alt+Right, Alt+h, and Alt+l reach the harness for interaction navigation. In other tabs, these shortcuts select panes.
+In the LLM tab, Alt+Left, Alt+Right, Alt+h, and Alt+l reach the harness for interaction navigation. In other tabs, these shortcuts select panes, and the status line says so when there is no pane in that direction. BTIDE starts every tab with a single pane, so split first with prefix + `%` (side by side) or prefix + `"` (stacked) before pane navigation does anything.
+
+On WSL, Windows Terminal keeps Alt+arrows for its own panes by default. Use Alt+h and Alt+l there, or remove the Alt+arrow bindings from Windows Terminal's settings.
 
 ```bash
 btide --reload  # Inside tmux: restore missing tabs without restarting live applications
@@ -155,13 +171,7 @@ btide --help
 
 Existing sessions keep their running layout. BTIDE renames an existing PiG tab to LLM on the next launch or `--reload` without restarting its application. Start a fresh session to apply other layout changes or to use the configurable command in an older pane. Project session names derive from the sanitized directory basename, so projects with the same basename share a session.
 
-By default BTIDE attaches in the current terminal. First launch creates `~/.config/btide/config.yml`:
-
-```yaml
-open_separate_window: false
-```
-
-After installing with `--include kitty`, set this to `true` to open a separate Kitty window in graphical sessions. Inside the BTIDE tmux server, BTIDE switches sessions instead. From another tmux server, it attaches to BTIDE's separate server. Headless sessions attach in the current terminal. Only unquoted `true`/`false`, blank lines, and comments are accepted; duplicate or invalid settings stop launch.
+By default BTIDE attaches in the current terminal. Set `open_separate_window: true` in `~/.config/btide/config.yml` (see [Settings](#settings)) to open a separate Kitty window in graphical sessions. Inside the BTIDE tmux server, BTIDE switches sessions instead. From another tmux server, it attaches to BTIDE's separate server. Headless sessions attach in the current terminal.
 
 Ranger image previews are disabled by default, even if your personal Ranger config enables them. `--include kitty` enables them; they need a Kitty-compatible terminal and tmux 3.3+ passthrough. Ordinary browsing supports tmux 3.2a. Optional PDF/archive/media preview helpers are not installed.
 

@@ -120,19 +120,27 @@ class ExtraToolTests(unittest.TestCase):
     def test_spore_is_installed_with_the_upstream_curl_command_when_missing(self):
         def fake(args, **kwargs):
             self.commands.append(tuple(args))
-            self.write_executable(self.setup.bin / "spore", "#!/bin/sh\n")
+            self.write_executable(self.setup.bin / "spore", "#!/bin/sh\necho 'Spore 1.2.3'\n")
 
-        with mock.patch.object(bootstrap, "run", side_effect=fake):
+        with (
+            mock.patch.object(bootstrap, "run", side_effect=fake),
+            mock.patch("builtins.print") as output,
+        ):
             self.setup.install_spore()
+        output.assert_called_with("Spore 1.2.3 installed.")
         self.assertIn(bootstrap.SPORE_INSTALLER, self.commands[0][-1])
         self.assertIn("| bash", self.commands[0][-1])
 
     def test_existing_spore_is_reused(self):
         for path in (self.setup.bin / "spore", self.home / ".spore/bin/spore"):
             path.parent.mkdir(parents=True, exist_ok=True)
-            self.write_executable(path, "#!/bin/sh\n")
-            with mock.patch.object(bootstrap, "run") as run:
+            self.write_executable(path, "#!/bin/sh\necho 'Spore 1.2.3'\n")
+            with (
+                mock.patch.object(bootstrap, "run") as run,
+                mock.patch("builtins.print") as output,
+            ):
                 self.setup.install_spore()
+            output.assert_called_with("Spore 1.2.3 is already installed.")
             run.assert_not_called()
             path.unlink()
 

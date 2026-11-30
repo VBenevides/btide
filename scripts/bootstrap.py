@@ -83,6 +83,65 @@ def atomic_write(path, content, mode=0o600):
             os.unlink(name)
 
 
+SETTINGS_FILE = "config.yml"
+# Older versions disabled a bundled configuration by renaming it to *.nouse.
+LEGACY_DISABLED = {"tmux_config": "tmux.conf", "nvim_config": "nvim.conf"}
+
+
+def read_settings(config):
+    """Read the shared settings file; a missing file keeps every default."""
+    path = config / SETTINGS_FILE
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return {}
+    settings = {}
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        name, separator, value = stripped.partition(":")
+        if not separator or not name.strip():
+            raise RuntimeError(
+                f"Invalid BTIDE setting in {path}: expected 'key: value', got {line!r}"
+            )
+        settings[name.strip()] = value.strip()
+    return settings
+
+
+def setting_enabled(settings, config, key, default=True):
+    """Read one on/off setting, including the deprecated .nouse marker."""
+    value = settings.get(key)
+    if value is None:
+        marker = config / (LEGACY_DISABLED[key] + ".nouse")
+        return default and not os.path.lexists(marker)
+    return value.split("#", 1)[0].strip() != "false"
+
+
+def migrate_settings(config):
+    """Fold .nouse choices into config.yml so the launcher agrees with us."""
+    settings = read_settings(config)
+    pending = [
+        key
+        for key, name in LEGACY_DISABLED.items()
+        if key not in settings and os.path.lexists(config / (name + ".nouse"))
+    ]
+    if not pending:
+        return
+    path = config / SETTINGS_FILE
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    if text and not text.endswith("\n"):
+        text += "\n"
+    for key in pending:
+        text += f"# Migrated from {LEGACY_DISABLED[key]}.nouse\n{key}: false\n"
+    atomic_write(path, text)
+    print(
+        "Moved the disabled configuration choice into "
+        + str(path)
+        + "; the old *.nouse files can be deleted."
+    )
+
+
 class Setup:
     def __init__(self, home, backup=True, include_kitty=False):
         self.home = home.resolve()
@@ -90,9 +149,10 @@ class Setup:
         self.state = self.home / ".local/share/btide"
         self.config = self.home / ".config/btide"
         self.include_kitty = include_kitty or (self.config / "kitty.conf").is_file()
-        self.editor_disabled = not os.path.lexists(
-            self.config / "nvim.conf"
-        ) and os.path.lexists(self.config / "nvim.conf.nouse")
+        settings = read_settings(self.config)
+        self.tmux_config = setting_enabled(settings, self.config, "tmux_config")
+        self.nvim_config = setting_enabled(settings, self.config, "nvim_config")
+        self.editor_disabled = not self.nvim_config
         self.editor_data = self.home / ".local/share/btide/nvim.conf"
         # Retained for runtime installer compatibility; replacement always backs up.
         self.backup = True
@@ -111,11 +171,13 @@ class Setup:
             (ROOT / "config/nvim", self.config / "nvim.conf"),
             (ROOT / "config/lazygit.yml", self.config / "lazygit.yml"),
         ]
+        disabled = set()
+        if not self.tmux_config:
+            disabled.add(self.config / "tmux.conf")
+        if not self.nvim_config:
+            disabled.add(self.config / "nvim.conf")
         self.links = [
-            (source, target)
-            for source, target in self.links
-            if os.path.lexists(target)
-            or not os.path.lexists(target.with_name(target.name + ".nouse"))
+            (source, target) for source, target in self.links if target not in disabled
         ]
         self.links.append((ROOT / "config/btide.sh", self.bin / "btide"))
         self.links.extend(
@@ -618,12 +680,10 @@ class Setup:
 
     def install_spore(self):
         # Reuse an existing executable, as the launcher does; otherwise run the upstream curl installer.
-        if any(
-            os.access(path, os.X_OK)
-            for path in (self.bin / "spore", self.home / ".spore/bin/spore")
-        ):
-            print("spore is already installed.")
-            return
+        for path in (self.bin / "spore", self.home / ".spore/bin/spore"):
+            if os.access(path, os.X_OK):
+                self.report_spore_version(path, "is already installed")
+                return
         run(
             ["bash", "-c", f"set -o pipefail; curl -fsSL {SPORE_INSTALLER} | bash"],
             env=self.env,
@@ -632,6 +692,22 @@ class Setup:
         )
         if not os.access(self.bin / "spore", os.X_OK):
             raise RuntimeError("spore executable not found after installation")
+        self.report_spore_version(self.bin / "spore", "installed")
+
+    def report_spore_version(self, path, status):
+        result = subprocess.run(
+            [str(path), "--version"],
+            env=self.env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        version = result.stdout.strip()
+        if not version:
+            raise RuntimeError("Spore did not report its version")
+        print(f"{version} {status}.")
 
     def check(self):
         self.validate_paths()
@@ -874,6 +950,8 @@ def main():
     if args.check:
         setup.check()
         return
+    # Fold deprecated .nouse choices into config.yml before any copy runs.
+    migrate_settings(setup.config)
     setup.preflight_config()
     setup.state.mkdir(parents=True, exist_ok=True)
     setup.bin.mkdir(parents=True, exist_ok=True)
