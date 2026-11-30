@@ -48,20 +48,21 @@ class IsolatedConfigTests(unittest.TestCase):
         self.assertFalse((self.setup.config / "kitty.conf").exists())
         self.assertFalse((self.home / ".local/share/fonts/btide").exists())
 
-    def test_nouse_configuration_stays_disabled_on_reinstall_and_check(self):
-        self.setup.configure()
-        for name in ("tmux.conf", "nvim.conf"):
-            path = self.setup.config / name
-            path.rename(path.with_name(name + ".nouse"))
+    def test_disabled_configuration_stays_disabled_on_reinstall_and_check(self):
+        self.setup.config.mkdir(parents=True)
+        (self.setup.config / "config.yml").write_text(
+            "tmux_config: false\nnvim_config: false\n"
+        )
         setup = bootstrap.Setup(self.home)
         self.assertTrue(setup.editor_disabled)
-        setup.configure()
         with mock.patch.object(bootstrap, "run") as run:
-            setup.install_editor()
+            setup.configure()
             run.assert_not_called()
         for name in ("tmux.conf", "nvim.conf"):
             self.assertFalse((setup.config / name).exists())
-            self.assertTrue((setup.config / (name + ".nouse")).exists())
+        with mock.patch.object(bootstrap, "run") as run:
+            setup.install_editor()
+            run.assert_not_called()
         scope = self.home / ".config/ranger/scope.sh"
         scope.parent.mkdir(parents=True)
         scope.write_text("#!/bin/sh\n")
@@ -74,6 +75,37 @@ class IsolatedConfigTests(unittest.TestCase):
             ),
         ):
             setup.check()
+
+    def test_nouse_markers_migrate_into_the_settings_file(self):
+        self.setup.config.mkdir(parents=True)
+        for name in ("tmux.conf.nouse", "nvim.conf.nouse"):
+            (self.setup.config / name).write_text("disabled\n")
+        # Before migration the deprecated markers already disable both configs.
+        legacy = bootstrap.Setup(self.home)
+        self.assertFalse(legacy.tmux_config)
+        self.assertTrue(legacy.editor_disabled)
+        bootstrap.migrate_settings(self.setup.config)
+        settings = bootstrap.read_settings(self.setup.config)
+        self.assertEqual(settings["tmux_config"], "false")
+        self.assertEqual(settings["nvim_config"], "false")
+        migrated = bootstrap.Setup(self.home)
+        self.assertFalse(migrated.tmux_config)
+        self.assertTrue(migrated.editor_disabled)
+        # A second run leaves the file alone.
+        before = (self.setup.config / "config.yml").read_text()
+        bootstrap.migrate_settings(self.setup.config)
+        self.assertEqual((self.setup.config / "config.yml").read_text(), before)
+
+    def test_settings_file_wins_over_deprecated_nouse_markers(self):
+        self.setup.config.mkdir(parents=True)
+        (self.setup.config / "tmux.conf.nouse").write_text("disabled\n")
+        (self.setup.config / "config.yml").write_text("tmux_config: true\n")
+        setup = bootstrap.Setup(self.home)
+        self.assertTrue(setup.tmux_config)
+        bootstrap.migrate_settings(self.setup.config)
+        self.assertEqual(
+            (self.setup.config / "config.yml").read_text(), "tmux_config: true\n"
+        )
 
     def test_kitty_is_opt_in_and_remembered(self):
         setup = bootstrap.Setup(self.home, include_kitty=True)
@@ -203,7 +235,8 @@ class ConfigurationLaunchTests(unittest.TestCase):
             [
                 "bash",
                 "-c",
-                'source "$1"; printf "%s" "${!2}"',
+                'source "$1"; if [ "$(type -t "$2")" = function ]; then "$2"; '
+                'else printf "%s" "${!2}"; fi',
                 "test",
                 str(ROOT / "config/btide.sh"),
                 name,
@@ -218,19 +251,25 @@ class ConfigurationLaunchTests(unittest.TestCase):
             timeout=5,
         )
 
-    def test_neovim_uses_isolated_appname_then_falls_back_after_rename(self):
+    def test_neovim_uses_isolated_appname_then_falls_back_when_disabled(self):
         self.script(
             "nvim", 'printf "%s\\n" "${NVIM_APPNAME-default}" "$XDG_CONFIG_HOME"\n'
         )
         (self.config / "nvim.conf").mkdir()
         self.assertEqual(
-            self.managed_command("_TM_EDITOR_CMD").splitlines(),
+            self.managed_command("_tm_editor_cmd").splitlines(),
             ["btide/nvim.conf", str(self.home / ".config")],
         )
-        (self.config / "nvim.conf").rename(self.config / "nvim.conf.nouse")
         self.env["NVIM_APPNAME"] = "unrelated"
+        (self.config / "config.yml").write_text("nvim_config: false\n")
         self.assertEqual(
-            self.managed_command("_TM_EDITOR_CMD").splitlines(),
+            self.managed_command("_tm_editor_cmd").splitlines(),
+            ["default", str(self.home / ".config")],
+        )
+        (self.config / "config.yml").write_text("nvim_config: true\n")
+        (self.config / "nvim.conf").rename(self.config / "nvim.conf.missing")
+        self.assertEqual(
+            self.managed_command("_tm_editor_cmd").splitlines(),
             ["default", str(self.home / ".config")],
         )
 
@@ -252,9 +291,9 @@ class ConfigurationLaunchTests(unittest.TestCase):
             + shlex.quote('lua io.stdout:write(vim.g.config_source .. "\\n")')
             + " +qa\n",
         )
-        self.assertEqual(self.managed_command("_TM_EDITOR_CMD"), "btide\n")
-        init.parent.rename(self.config / "nvim.conf.nouse")
-        self.assertEqual(self.managed_command("_TM_EDITOR_CMD"), "personal\n")
+        self.assertEqual(self.managed_command("_tm_editor_cmd"), "btide\n")
+        (self.config / "config.yml").write_text("nvim_config: false\n")
+        self.assertEqual(self.managed_command("_tm_editor_cmd"), "personal\n")
 
     def test_ranger_images_are_off_unless_kitty_was_included(self):
         self.script("ranger", 'printf "%s\\n" "$@"\n')
@@ -295,7 +334,7 @@ class ConfigurationLaunchTests(unittest.TestCase):
                 self.assertEqual(result.stdout, "")
                 self.assertIn("inside a BTIDE tmux session", result.stderr)
 
-    def test_tmux_selects_btide_config_then_default_after_rename(self):
+    def test_tmux_selects_btide_config_then_default_when_disabled(self):
         self.script("tmux", 'printf "%s\\n" "$@"\n')
         (self.config / "tmux.conf").write_text("# isolated\n")
         (self.home / ".tmux.conf").write_text("# personal\n")
@@ -318,7 +357,7 @@ class ConfigurationLaunchTests(unittest.TestCase):
                 "new-session",
             ],
         )
-        (self.config / "tmux.conf").rename(self.config / "tmux.conf.nouse")
+        (self.config / "config.yml").write_text("tmux_config: false\n")
         result = subprocess.check_output(command, env=self.env, text=True)
         self.assertEqual(
             result.splitlines(),

@@ -65,6 +65,136 @@ _TM_RESTART_DELAY="0.20"
 _TM_RANGER_VERSION="optional-kitty-v4"
 
 # ----------------------------------------------------------------------------
+# Settings file
+#
+# Every user-facing setting lives in ~/.config/btide/config.yml. Parsing is
+# strict on purpose: a typo stops the launch instead of silently changing how
+# the IDE behaves.
+# ----------------------------------------------------------------------------
+
+_tm_settings_path() {
+  printf '%s\n' "$HOME/.config/btide/config.yml"
+}
+
+_tm_settings_default() {
+  case "$1" in
+    open_separate_window) printf 'false\n' ;;
+    llm_command) printf 'spore\n' ;;
+    tmux_config | nvim_config) printf 'true\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+_tm_settings_error() {
+  printf 'Invalid BTIDE setting in %s: %s\n  %s\n' "$1" "$2" "$3" >&2
+}
+
+# Create the settings file with the defaults; leave an existing file alone.
+_tm_settings_create() {
+  local file="$1"
+  mkdir -p "${file%/*}" || return 1
+  if (
+    set -C
+    printf '%s\n' \
+      '# BTIDE settings, applied on the next launch.' \
+      '# One "key: value" per line; blank lines and # comments are ignored.' \
+      '#' \
+      '# open_separate_window  open BTIDE in its own Kitty window (--include kitty)' \
+      '# llm_command           command the LLM tab runs' \
+      '# tmux_config           use the bundled tmux configuration' \
+      '# nvim_config           use the bundled Neovim configuration' \
+      '# Run "btide kill-server" after changing tmux_config.' \
+      'open_separate_window: false' \
+      'llm_command: spore' \
+      'tmux_config: true' \
+      'nvim_config: true' >"$file"
+  ); then
+    return 0
+  fi
+  # Another BTIDE process may have created it first.
+  [[ -e "$file" ]]
+}
+
+# Print one setting, or its default when the file does not mention it.
+_tm_settings_get() {
+  local key="$1" file line stripped name text seen=' ' value='' found=0
+  file="$(_tm_settings_path)"
+  if [[ ! -e "$file" && ! -L "$file" ]]; then
+    _tm_settings_create "$file" || return 1
+  fi
+  if [[ ! -f "$file" || ! -r "$file" ]]; then
+    printf 'Cannot read BTIDE settings: %s\n' "$file" >&2
+    return 1
+  fi
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    # Trim leading spaces, then skip blank lines and whole-line comments.
+    stripped="${line#"${line%%[![:space:]]*}"}"
+    if [[ -z "$stripped" || "$stripped" == '#'* ]]; then
+      continue
+    fi
+    if [[ "$stripped" != *:* ]]; then
+      _tm_settings_error "$file" "expected 'key: value'" "$line"
+      return 1
+    fi
+    name="${stripped%%:*}"
+    text="${stripped#*:}"
+    case "$name" in
+      '' | *[!A-Za-z0-9_]*)
+        _tm_settings_error "$file" "expected 'key: value'" "$line"
+        return 1
+        ;;
+    esac
+    text="${text#"${text%%[![:space:]]*}"}"
+    text="${text%"${text##*[![:space:]]}"}"
+    if [[ "$seen" == *" $name "* ]]; then
+      _tm_settings_error "$file" "duplicate setting \"$name\"" "$line"
+      return 1
+    fi
+    seen="$seen$name "
+    case "$name" in
+      open_separate_window | tmux_config | nvim_config)
+        # on/off keys may carry a trailing comment; llm_command keeps its text.
+        text="${text%%#*}"
+        text="${text%"${text##*[![:space:]]}"}"
+        if [[ "$text" != true && "$text" != false ]]; then
+          _tm_settings_error "$file" "\"$name\" expects true or false" "$line"
+          return 1
+        fi
+        ;;
+      llm_command)
+        if [[ -z "$text" ]]; then
+          _tm_settings_error "$file" "\"$name\" expects a command" "$line"
+          return 1
+        fi
+        ;;
+      *)
+        _tm_settings_error "$file" "unknown setting \"$name\"" "$line"
+        return 1
+        ;;
+    esac
+    if [[ "$name" == "$key" ]]; then
+      found=1
+      value="$text"
+    fi
+  done <"$file"
+  if [[ "$found" == 1 ]]; then
+    printf '%s\n' "$value"
+  else
+    _tm_settings_default "$key"
+  fi
+}
+
+# tmux reads its configuration only when the server starts, so an unreadable
+# settings file must not break commands such as "btide kill-server".
+_tm_tmux_config_enabled() {
+  if [[ -z "${_TM_USE_TMUX_CONFIG:-}" ]]; then
+    _TM_USE_TMUX_CONFIG="$(_tm_settings_get tmux_config 2>/dev/null)" ||
+      _TM_USE_TMUX_CONFIG=true
+  fi
+  [[ "$_TM_USE_TMUX_CONFIG" == true ]]
+}
+
+# ----------------------------------------------------------------------------
 # Managed commands
 #
 # IMPORTANT:
@@ -75,9 +205,19 @@ _TM_RANGER_VERSION="optional-kitty-v4"
 # whenever the application exits.
 # ----------------------------------------------------------------------------
 
-_TM_EDITOR_CMD='
+# Managed Neovim command. The bundled Neovim configuration is used unless
+# nvim_config is false in the settings file.
+_tm_editor_cmd() {
+  local use_config=0
+  if [[ "$(_tm_settings_get nvim_config 2>/dev/null)" != false ]]; then
+    use_config=1
+  fi
+  while IFS= read -r line; do
+    printf '%s\n' "${line//@BTIDE_NVIM_CONFIG@/$use_config}"
+  done <<'EOF'
+
 while :; do
-    if [ -d "$HOME/.config/btide/nvim.conf" ]; then
+    if [ @BTIDE_NVIM_CONFIG@ -eq 1 ] && [ -d "$HOME/.config/btide/nvim.conf" ]; then
         env -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME \
             XDG_CONFIG_HOME="$HOME/.config" NVIM_APPNAME=btide/nvim.conf nvim
     else
@@ -85,22 +225,28 @@ while :; do
     fi
     sleep 0.20
 done
-'
+EOF
+}
 
 _TM_PI_CMD='
-config="$HOME/.config/btide/config/llm-command"
-llm_command=spore
-if [ -e "$config" ] || [ -L "$config" ]; then
-    if [ ! -f "$config" ] || [ ! -r "$config" ]; then
-        echo "Cannot read LLM command: $config" >&2
+settings="$HOME/.config/btide/config.yml"
+legacy="$HOME/.config/btide/config/llm-command"
+llm_command=$(sed -n "s/^[[:space:]]*llm_command:[[:space:]]*//p" "$settings" 2>/dev/null |
+    head -n1 | sed "s/[[:space:]]*$//")
+if [ -z "$llm_command" ] && [ -e "$legacy" ]; then
+    # Deprecated file from older versions; still honored so an existing
+    # harness keeps working. Move the value to config.yml when convenient.
+    if [ ! -f "$legacy" ] || [ ! -r "$legacy" ]; then
+        echo "Cannot read LLM command: $legacy" >&2
         exit 1
     fi
-    llm_command=$(cat "$config") || exit 1
+    llm_command=$(cat "$legacy") || exit 1
     case "$llm_command" in
         *[![:space:]]*) ;;
-        *) echo "LLM command is empty: $config" >&2; exit 1 ;;
+        *) echo "LLM command is empty: $legacy" >&2; exit 1 ;;
     esac
 fi
+[ -n "$llm_command" ] || llm_command=spore
 if [ "$llm_command" != spore ]; then
     while :; do
         /bin/sh -c "$llm_command"
@@ -175,7 +321,7 @@ done
 # Use a separate server so BTIDE never changes ordinary tmux sessions.
 tmux() {
   local socket="${BTIDE_TMUX_SOCKET:-btide}"
-  if [[ -f "$HOME/.config/btide/tmux.conf" ]]; then
+  if _tm_tmux_config_enabled && [[ -f "$HOME/.config/btide/tmux.conf" ]]; then
     command tmux -L "$socket" -f "$HOME/.config/btide/tmux.conf" "$@"
   elif [[ -f "$HOME/.tmux.conf" ]]; then
     command tmux -L "$socket" -f "$HOME/.tmux.conf" "$@"
@@ -289,7 +435,7 @@ _tm_create_code_window() {
     -t "$name:1" \
     -n "Code" \
     -c "$cwd" \
-    /bin/sh -c "$_TM_EDITOR_CMD"
+    /bin/sh -c "$(_tm_editor_cmd)"
 
   local editor
   editor="$(
@@ -504,40 +650,10 @@ btide_close() {
 # Main launcher
 # ============================================================================
 
-_tm_open_separate_window() {
-  local config="$HOME/.config/btide/config.yml"
-  if [[ ! -e "$config" && ! -L "$config" ]]; then
-    mkdir -p "${config%/*}" || return 1
-    ( set -C; printf 'open_separate_window: false\n' > "$config" ) || return 1
-  fi
-  if [[ ! -f "$config" || ! -r "$config" ]]; then
-    printf 'Cannot read BTIDE configuration: %s\n' "$config" >&2
-    return 1
-  fi
-  local line value=false seen=0
-  local blank='^[[:space:]]*(#.*)?$'
-  local setting='^[[:space:]]*open_separate_window:[[:space:]]*(true|false)[[:space:]]*(#.*)?$'
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    if [[ "$line" =~ $blank ]]; then
-      continue
-    elif [[ "$line" =~ $setting && "$seen" == 0 ]]; then
-      seen=1
-      line="${line#*:}"
-      line="${line%%#*}"
-      line="${line//[[:space:]]/}"
-      value="$line"
-    else
-      printf 'Invalid BTIDE configuration in %s; expected open_separate_window: true or false\n' "$config" >&2
-      return 1
-    fi
-  done < "$config"
-  printf '%s\n' "$value"
-}
-
 btide() {
   local cwd="$PWD"
   local open_separate_window
-  open_separate_window="$(_tm_open_separate_window)" || return 1
+  open_separate_window="$(_tm_settings_get open_separate_window)" || return 1
   local launch_kitty=0
   if [[ "$open_separate_window" == true && -z "${TMUX:-}" &&
         ( -n "${DISPLAY:-}" || -n "${WAYLAND_DISPLAY:-}" ) ]]; then
@@ -550,12 +666,6 @@ btide() {
       return 1
     fi
     launch_kitty=1
-  fi
-
-  local llm_config="$HOME/.config/btide/config/llm-command"
-  if [[ ! -e "$llm_config" && ! -L "$llm_config" ]]; then
-    mkdir -p "${llm_config%/*}" || return 1
-    ( set -C; printf 'spore\n' > "$llm_config" ) || return 1
   fi
 
   local name
@@ -589,7 +699,7 @@ btide() {
       -s "$name" \
       -n "Code" \
       -c "$cwd" \
-      /bin/sh -c "$_TM_EDITOR_CMD" ||
+      /bin/sh -c "$(_tm_editor_cmd)" ||
       return 1
 
     # --------------------------------------------------------------------
@@ -761,7 +871,11 @@ if [ -n "${BASH_VERSION:-}" ] && [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
         '              7 days, and delete files left by other versions. Add --dry-run to list.' \
         '              This also runs quietly in the background each time btide starts.' \
         '  --version   Show the installed version without starting a session.' \
-        '  --help, -h  Show this help without starting a session or installing anything.'
+        '  --help, -h  Show this help without starting a session or installing anything.' \
+        '' \
+        'Settings:' \
+        '  ~/.config/btide/config.yml holds open_separate_window, llm_command,' \
+        '  tmux_config, and nvim_config. Changes apply on the next launch.'
       ;;
     *) printf 'Unknown option: %s\n' "$1" >&2; exit 1 ;;
   esac
