@@ -25,12 +25,12 @@ class IsolatedConfigTests(unittest.TestCase):
         self.home.mkdir()
         self.setup = bootstrap.Setup(self.home)
 
-    def test_default_configuration_and_pig_are_untouched(self):
+    def test_default_configuration_and_spore_are_untouched(self):
         paths = [
             ".tmux.conf",
             ".config/nvim/init.lua",
             ".config/kitty/kitty.conf",
-            ".pig/agent/auth.json",
+            ".spore/agent/auth.json",
         ]
         for name in paths:
             path = self.home / name

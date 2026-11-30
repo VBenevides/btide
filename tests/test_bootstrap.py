@@ -95,7 +95,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse((self.home / ".tmux.conf").exists())
 
     def test_configure_does_not_download_or_provision_agent_state(self):
-        private = self.home / ".pig/agent/auth.json"
+        private = self.home / ".spore/agent/auth.json"
         private.parent.mkdir(parents=True)
         private.write_text("private fixture")
         with mock.patch.object(

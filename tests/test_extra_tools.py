@@ -1,4 +1,4 @@
-"""Ouro and pig-plugins installation without network access."""
+"""Ouro and Spore installation without network access."""
 
 import importlib.util
 import subprocess
@@ -41,8 +41,6 @@ class ExtraToolTests(unittest.TestCase):
         self.commands.append(tuple(args))
         if args[0] == "make":
             self.write_ouro(self.remote)
-        elif args[0] == "sh":
-            self.write_executable(self.setup.bin / "pig-plugins", "#!/bin/sh\n")
 
     def write_executable(self, path, text):
         path.write_text(text)
@@ -113,33 +111,37 @@ class ExtraToolTests(unittest.TestCase):
         ):
             self.setup.install_ouro()
 
-    def test_pig_plugins_is_installed_from_a_temporary_clone_when_missing(self):
-        with (
-            mock.patch.object(self.setup, "clone", side_effect=self.fake_clone),
-            mock.patch.object(bootstrap, "run", side_effect=self.fake_run),
-        ):
-            self.setup.install_pig_plugins()
-        self.assertEqual(self.commands[0], ("clone", bootstrap.PIG_PLUGINS_REPO))
-        self.assertEqual(self.commands[1][0], "sh")
-        self.assertTrue(self.commands[1][1].endswith("scripts/install.sh"))
-        self.assertFalse(self.checkouts[0].exists())
+    def test_ouro_skill_is_saved_in_spore_skills(self):
+        self.write_executable(self.setup.bin / "ouro", "#!/bin/sh\necho skill-text\n")
+        self.setup.install_ouro_skill()
+        skill = self.home / ".spore/skills/ouro-quality/SKILL.md"
+        self.assertEqual(skill.read_text(), "skill-text\n")
 
-    def test_existing_pig_plugins_is_reused(self):
-        for path in (self.setup.bin / "pig-plugins", self.home / "pig/bin/pig-plugins"):
+    def test_spore_is_installed_with_the_upstream_curl_command_when_missing(self):
+        def fake(args, **kwargs):
+            self.commands.append(tuple(args))
+            self.write_executable(self.setup.bin / "spore", "#!/bin/sh\n")
+
+        with mock.patch.object(bootstrap, "run", side_effect=fake):
+            self.setup.install_spore()
+        self.assertIn(bootstrap.SPORE_INSTALLER, self.commands[0][-1])
+        self.assertIn("| bash", self.commands[0][-1])
+
+    def test_existing_spore_is_reused(self):
+        for path in (self.setup.bin / "spore", self.home / ".spore/bin/spore"):
             path.parent.mkdir(parents=True, exist_ok=True)
             self.write_executable(path, "#!/bin/sh\n")
-            with mock.patch.object(self.setup, "clone") as clone:
-                self.setup.install_pig_plugins()
-            clone.assert_not_called()
+            with mock.patch.object(bootstrap, "run") as run:
+                self.setup.install_spore()
+            run.assert_not_called()
             path.unlink()
 
-    def test_missing_pig_plugins_after_installation_is_an_error(self):
+    def test_missing_spore_after_installation_is_an_error(self):
         with (
-            mock.patch.object(self.setup, "clone", side_effect=self.fake_clone),
             mock.patch.object(bootstrap, "run"),
             self.assertRaisesRegex(RuntimeError, "not found after installation"),
         ):
-            self.setup.install_pig_plugins()
+            self.setup.install_spore()
 
 
 if __name__ == "__main__":
