@@ -1,6 +1,6 @@
 # Historical BTIDE implementation evidence
 
-This records the original import, not the current PiG installer or its validation. See README.md for current behavior.
+This records the original import, not the current Spore installer or its validation. See README.md for current behavior.
 
 State: complete.
 

@@ -293,7 +293,7 @@ class BtideLauncherTests(unittest.TestCase):
         self.tmux("detach-client")
         self.assertEqual(process.wait(timeout=5), 0)
 
-    def test_alt_navigation_reaches_pig_and_still_selects_other_panes(self):
+    def test_alt_navigation_reaches_spore_and_still_selects_other_panes(self):
         config = self.home / ".config/btide/tmux.conf"
         config.parent.mkdir(parents=True)
         config.write_text((ROOT / "config/tmux/tmux.conf").read_text())
@@ -311,12 +311,12 @@ class BtideLauncherTests(unittest.TestCase):
         )
         process, master = self.start_shell(shutil.which("bash"), self.env)
         self.wait_client(process)
-        self.tmux("select-window", "-t", ":PiG")
+        self.tmux("select-window", "-t", ":LLM")
         self.tmux(
             "respawn-pane",
             "-k",
             "-t",
-            ":PiG",
+            ":LLM",
             shlex.join([sys.executable, str(recorder)]),
         )
         deadline = time.monotonic() + 5
@@ -358,6 +358,59 @@ class BtideLauncherTests(unittest.TestCase):
         self.tmux("detach-client")
         self.assertEqual(process.wait(timeout=5), 0)
 
+    def test_llm_modified_keys_retain_modifiers_without_pane_negotiation(self):
+        config = self.home / ".config/btide/tmux.conf"
+        config.parent.mkdir(parents=True)
+        config.write_text((ROOT / "config/tmux/tmux.conf").read_text())
+        recorder = self.root / "record_keys.py"
+        ready = self.root / "ready"
+        received = self.root / "received"
+        recorder.write_text(
+            "import os, tty\n"
+            "from pathlib import Path\n"
+            "tty.setraw(0)\n"
+            f"Path({str(ready)!r}).touch()\n"
+            f'with open({str(received)!r}, "wb", buffering=0) as output:\n'
+            "    while True:\n"
+            "        output.write(os.read(0, 1024))\n"
+        )
+        process, master = self.start_shell(shutil.which("bash"), self.env)
+        self.wait_client(process)
+        # Exercise the same physical keys in LLM and an ordinary shell window.
+        for window in ("LLM", "Shell"):
+            self.tmux("select-window", "-t", ":" + window)
+            ready.unlink(missing_ok=True)
+            self.tmux(
+                "respawn-pane", "-k", "-t", ":" + window,
+                shlex.join([sys.executable, str(recorder)]),
+            )
+            deadline = time.monotonic() + 5
+            while not ready.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(ready.exists(), "Key recorder did not start")
+            expected = b""
+            for sequence, llm_bytes, shell_bytes in (
+                (b"\x0a", b"\x1b[106;5u", b"\x0a"),
+                (b"\x1b[106;5u", b"\x1b[106;5u", b"\x0a"),
+                (b"\x08", b"\x1b[127;5u", b"\x08"),
+                (b"\x1b[127;5u", b"\x1b[127;5u", b"\x08"),
+                (b"\x1b[27;2;13~", b"\x1b[13;2u", b"\x0d"),
+                (b"\x1b[13;2u", b"\x1b[13;2u", b"\x0d"),
+                (b"\x0d", b"\x0d", b"\x0d"),
+                (b"\x7f", b"\x7f", b"\x7f"),
+            ):
+                with self.subTest(window=window, sequence=sequence):
+                    expected += llm_bytes if window == "LLM" else shell_bytes
+                    os.write(master, sequence)
+                    deadline = time.monotonic() + 2
+                    while time.monotonic() < deadline:
+                        if received.exists() and received.read_bytes() == expected:
+                            break
+                        time.sleep(0.02)
+                    self.assertEqual(received.read_bytes(), expected)
+        self.tmux("detach-client")
+        self.assertEqual(process.wait(timeout=5), 0)
+
     def test_btide_config_is_loaded_and_nouse_falls_back_on_new_server(self):
         config = self.home / ".config/btide/tmux.conf"
         config.parent.mkdir(parents=True)
@@ -396,7 +449,7 @@ class BtideLauncherTests(unittest.TestCase):
         name = self.tmux("list-sessions", "-F", "#{session_name}").strip()
         self.assertEqual(
             self.tmux("list-windows", "-t", name, "-F", "#{window_name}").splitlines(),
-            ["Code", "PiG", "Git", "Shell", "Ranger"],
+            ["Code", "LLM", "Git", "Shell", "Ranger"],
         )
         self.assertEqual(
             len(self.tmux("list-panes", "-t", name + ":Code").splitlines()), 1
@@ -462,14 +515,14 @@ class BtideLauncherTests(unittest.TestCase):
             self.tmux(
                 "list-windows", "-t", "tabs", "-F", "#{window_name}"
             ).splitlines(),
-            ["Code", "PiG", "Git", "Shell", "Ranger"],
+            ["Code", "LLM", "Git", "Shell", "Ranger"],
         )
         self.assertEqual(
             len(self.tmux("list-panes", "-t", "tabs:Code").splitlines()), 1
         )
         self.assertFalse(list(self.project.glob("*.started")))
         for tab, marker in [
-            ("PiG", "pi"),
+            ("LLM", "pi"),
             ("Git", "git"),
             ("Shell", "shell"),
             ("Ranger", "ranger"),
@@ -483,6 +536,33 @@ class BtideLauncherTests(unittest.TestCase):
             self.tmux("select-window", "-t", "tabs:Code")
             self.tmux("select-window", "-t", "tabs:" + tab)
             self.assertEqual(path.read_text(), "started\n")
+
+    def test_llm_command_default_is_created_and_custom_value_is_preserved(self):
+        process, _ = self.start_shell(shutil.which("bash"), self.env)
+        self.wait_client(process)
+        config = self.home / ".config/btide/config/llm-command"
+        self.assertEqual(config.read_text(), "spore\n")
+        self.tmux("detach-client")
+        self.assertEqual(process.wait(timeout=5), 0)
+        config.write_text("other-harness --model example\n")
+        process, _ = self.start_shell(shutil.which("bash"), self.env)
+        self.wait_client(process)
+        self.assertEqual(config.read_text(), "other-harness --model example\n")
+
+    def test_repair_renames_existing_pig_tab_without_restarting_it(self):
+        process, _ = self.start_shell(shutil.which("bash"), self.env)
+        self.wait_client(process)
+        pane = self.tmux("display-message", "-p", "-t", ":LLM", "#{pane_id}").strip()
+        self.tmux("rename-window", "-t", ":LLM", "PiG")
+        self.tmux("detach-client")
+        self.assertEqual(process.wait(timeout=5), 0)
+        process, _ = self.start_shell(shutil.which("bash"), self.env)
+        self.wait_client(process)
+        self.assertEqual(
+            self.tmux("display-message", "-p", "-t", ":LLM", "#{pane_id}").strip(),
+            pane,
+        )
+        self.assertEqual(len(self.tmux("list-windows").splitlines()), 5)
 
     def test_missing_kitty_fails_before_creating_session(self):
         config = self.home / ".config/btide/config.yml"

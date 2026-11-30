@@ -6,7 +6,7 @@
 # BTIDE project tmux workspace:
 #
 #   1. Code (Neovim only)
-#   2. PiG (lazy)
+#   2. LLM (lazy)
 #   3. Git (lazy)
 #   4. Shell (lazy)
 #   5. Ranger (lazy; image previews require --include kitty)
@@ -15,7 +15,7 @@
 # Managed applications automatically restart when they exit:
 #
 #   :q in Neovim   -> Neovim reopens
-#   PiG exits      -> PiG reopens
+#   LLM exits      -> LLM reopens
 #   q in LazyGit   -> LazyGit reopens
 #   exit / Ctrl+D  -> User's default shell reopens
 #   q in Ranger    -> Ranger reopens
@@ -88,28 +88,52 @@ done
 '
 
 _TM_PI_CMD='
-pig=""
-for candidate in "$HOME/.local/bin/pig-plugins" "$HOME/pig/bin/pig-plugins"; do
-    if [ -x "$candidate" ]; then pig="$candidate"; break; fi
-done
-if [ -z "$pig" ]; then
-    installer=$(mktemp) || exit 1
-    if ! curl -fsSL https://raw.githubusercontent.com/VBenevides/pig-plugins/main/scripts/install.sh -o "$installer"; then
-        rm -f "$installer"
-        echo "PiG installer download failed" >&2
+config="$HOME/.config/btide/config/llm-command"
+llm_command=spore
+if [ -e "$config" ] || [ -L "$config" ]; then
+    if [ ! -f "$config" ] || [ ! -r "$config" ]; then
+        echo "Cannot read LLM command: $config" >&2
         exit 1
     fi
-    sh "$installer"
-    install_status=$?
-    rm -f "$installer"
-    [ "$install_status" -eq 0 ] || exit "$install_status"
-    for candidate in "$HOME/.local/bin/pig-plugins" "$HOME/pig/bin/pig-plugins"; do
-        if [ -x "$candidate" ]; then pig="$candidate"; break; fi
+    llm_command=$(cat "$config") || exit 1
+    case "$llm_command" in
+        *[![:space:]]*) ;;
+        *) echo "LLM command is empty: $config" >&2; exit 1 ;;
+    esac
+fi
+if [ "$llm_command" != spore ]; then
+    while :; do
+        /bin/sh -c "$llm_command"
+        status=$?
+        if [ "$status" -ne 0 ]; then
+            echo "LLM command failed with status $status; edit $config and restart the pane" >&2
+            exit "$status"
+        fi
+        sleep 0.20
     done
-    if [ -z "$pig" ]; then echo "PiG executable not found after installation" >&2; exit 1; fi
+fi
+spore=""
+for candidate in "$HOME/.local/bin/spore" "$HOME/.spore/bin/spore"; do
+    if [ -x "$candidate" ]; then spore="$candidate"; break; fi
+done
+if [ -z "$spore" ]; then
+    installer=$(mktemp) || exit 1
+    if ! curl -fsSL https://raw.githubusercontent.com/VBenevides/spore/main/scripts/get_spore.sh -o "$installer"; then
+        rm -f "$installer"
+        echo "Spore installer download failed" >&2
+        exit 1
+    fi
+    bash "$installer" </dev/null
+    status=$?
+    rm -f "$installer"
+    if [ "$status" -ne 0 ]; then exit "$status"; fi
+    for candidate in "$HOME/.local/bin/spore" "$HOME/.spore/bin/spore"; do
+        if [ -x "$candidate" ]; then spore="$candidate"; break; fi
+    done
+    if [ -z "$spore" ]; then echo "Spore executable not found after installation" >&2; exit 1; fi
 fi
 while :; do
-    "$pig"
+    "$spore"
     sleep 0.20
 done
 '
@@ -172,7 +196,7 @@ _tm_enable_kitty_passthrough() {
 
 _tm_install_keybindings() {
   tmux bind-key -n M-1 select-window -t Code
-  tmux bind-key -n M-2 select-window -t PiG
+  tmux bind-key -n M-2 select-window -t LLM
   tmux bind-key -n M-3 select-window -t Git
   tmux bind-key -n M-4 select-window -t Shell
   tmux bind-key -n M-5 select-window -t Ranger
@@ -376,12 +400,12 @@ _tm_create_ranger_window() {
 # Deferred panes wait on their unique pane ID until first selection.
 _tm_create_pi_window() {
   local name="$1" cwd="$2" pane
-  tmux new-window -d -t "$name:2" -n PiG -c "$cwd" \
+  tmux new-window -d -t "$name:2" -n LLM -c "$cwd" \
     /bin/sh -c 'tmux wait-for "$TMUX_PANE"; '"$_TM_PI_CMD" || return 1
-  pane="$(_tm_first_pane "$name:PiG")"
+  pane="$(_tm_first_pane "$name:LLM")"
   tmux set-option -p -t "$pane" @role pi
-  tmux set-option -w -t "$name:PiG" remain-on-exit on
-  _tm_mark_window_protected "$name:PiG"
+  tmux set-option -w -t "$name:LLM" remain-on-exit on
+  _tm_mark_window_protected "$name:LLM"
 }
 
 _tm_install_lazy_hook() {
@@ -402,7 +426,10 @@ _tm_repair_session() {
   fi
   _tm_install_lazy_hook "$name"
   _tm_window_exists "$name" Code || _tm_create_code_window "$name" "$cwd"
-  _tm_window_exists "$name" PiG || _tm_create_pi_window "$name" "$cwd"
+  if ! _tm_window_exists "$name" LLM && _tm_window_exists "$name" PiG; then
+    tmux rename-window -t "$name:PiG" LLM || return 1
+  fi
+  _tm_window_exists "$name" LLM || _tm_create_pi_window "$name" "$cwd"
   _tm_window_exists "$name" Git || _tm_create_git_window "$name" "$cwd"
   _tm_window_exists "$name" Shell || _tm_create_shell_window "$name" "$cwd"
   _tm_window_exists "$name" Ranger || _tm_create_ranger_window "$name" "$cwd"
@@ -523,6 +550,12 @@ btide() {
       return 1
     fi
     launch_kitty=1
+  fi
+
+  local llm_config="$HOME/.config/btide/config/llm-command"
+  if [[ ! -e "$llm_config" && ! -L "$llm_config" ]]; then
+    mkdir -p "${llm_config%/*}" || return 1
+    ( set -C; printf 'spore\n' > "$llm_config" ) || return 1
   fi
 
   local name

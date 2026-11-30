@@ -37,7 +37,7 @@ class UninstallTests(unittest.TestCase):
             self.home / ".config/fish/config.fish",
             self.home / ".config/tm_ide/config.yml",
             self.launcher.with_name("btide.123.bak"),
-            self.launcher.parent / "pig-plugins",
+            self.launcher.parent / "spore",
         ]
         for path in retained:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -57,7 +57,7 @@ class UninstallTests(unittest.TestCase):
         config = self.home / ".config/btide/tmux.conf"
         config.parent.mkdir(parents=True)
         config.write_text("config")
-        tool = self.launcher.parent / "pig-plugins"
+        tool = self.launcher.parent / "spore"
         tool.write_text("tool")
         result = self.run_uninstall("--purge")
         self.assertEqual(result.returncode, 0, result.stderr)

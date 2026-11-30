@@ -1,6 +1,6 @@
 # BTIDE
 
-A tmux workspace for Neovim, [PiG](https://github.com/VBenevides/pig-plugins), lazygit, a terminal, and Ranger. Each application has its own tab; only Neovim starts immediately.
+A tmux workspace for Neovim, [Spore](https://github.com/VBenevides/spore), lazygit, a terminal, and Ranger. Each application has its own tab; only Neovim starts immediately.
 
 ## Install
 
@@ -76,7 +76,9 @@ Full bootstrap resolves stable upstream releases for Go, Node.js, Neovim, tmux, 
 
 Full bootstrap also updates BTIDE's LazyVim plugins, configured Mason tools, and Tree-sitter parsers and initializes Ranger's text-preview script. Disabled BTIDE Neovim configurations are not provisioned. Plugin and toolchain receipts are checked before reporting success. Failed downloads, builds, and verification remain errors. `--check` is offline and does not repair or install anything. `--config-only` deploys links without installing dependencies or downloading tools.
 
-Full bootstrap installs [Ouro](https://github.com/VBenevides/Ouro) and pig-plugins. Each is built from a temporary clone that is deleted afterwards. Ouro is built with Go and installed to `~/.local/bin/ouro`; it is skipped when `ouro version` equals the `VERSION` on the remote `main` branch. pig-plugins runs its upstream installer, which also installs PiG when `pig` is missing; it is skipped when `~/.local/bin/pig-plugins` or `~/pig/bin/pig-plugins` already exists. PiG continues to use its normal `~/.pig` installation/state; BTIDE does not redirect it into `~/.config/btide`. Private credentials and session state are not copied or overwritten.
+Full bootstrap installs [Ouro](https://github.com/VBenevides/Ouro) and [Spore](https://github.com/VBenevides/spore). Ouro is built from a temporary clone that is deleted afterwards, and its skill is saved to `~/.spore/skills/ouro-quality/SKILL.md`. Spore uses its upstream `curl ... get_spore.sh | bash` installer. Ouro is built with Go and installed to `~/.local/bin/ouro`; it is skipped when `ouro version` equals the `VERSION` on the remote `main` branch.
+
+Spore is skipped when `~/.local/bin/spore` or `~/.spore/bin/spore` already exists. Spore keeps its state in `~/.spore`; BTIDE does not redirect it into `~/.config/btide`.
 
 ## Installed paths
 
@@ -119,22 +121,30 @@ btide
 | Shortcut | Tab | Startup |
 | --- | --- | --- |
 | Alt+1 | Code: Neovim only, explorer closed | Immediate |
-| Alt+2 | PiG | First selection |
+| Alt+2 | LLM | First selection |
 | Alt+3 | Git: lazygit | First selection |
 | Alt+4 | Shell: user's default (`$SHELL`, or `/bin/sh` if unset) | First selection |
 | Alt+5 | Ranger | First selection |
 
-PiG checks executable paths in order:
+The LLM tab runs `spore` by default. BTIDE creates `~/.config/btide/config/llm-command` on launch. To use another harness, replace its contents with a shell command, for example:
 
-1. `~/.local/bin/pig-plugins`
-2. `~/pig/bin/pig-plugins`
-3. If neither exists, download and run `https://raw.githubusercontent.com/VBenevides/pig-plugins/main/scripts/install.sh` with `sh`, then check both paths again.
+```sh
+claude --model sonnet
+```
 
-The download must succeed before execution. Installation failures remain visible in the PiG pane; restart it with prefix + `x` to retry explicitly. Review the upstream installer before first use.
+Commands run with `/bin/sh` in the project directory and support arguments and shell quoting. Only put trusted commands in this file. Restart the LLM pane with prefix + `x` after a change. Successful exits restart the custom command; failures stay visible until you restart the pane. Empty or unreadable command files stop the pane. Custom commands never install PiG automatically.
+
+With the default `spore` command, BTIDE checks executable paths in order:
+
+1. `~/.local/bin/spore`
+2. `~/.spore/bin/spore`
+3. If neither exists, download and run `https://raw.githubusercontent.com/VBenevides/spore/main/scripts/get_spore.sh` with `bash`, then check both paths again.
+
+The download must succeed before execution. Installation failures remain visible in the LLM pane; restart it with prefix + `x` to retry explicitly. Review the upstream installer before first use.
 
 Managed applications restart when they exit. The configured tmux prefix is Ctrl+b, which shows hints and enters prefix mode. Prefix + `x` restarts the current pane, `d` detaches, and `X` confirms closing the whole session. Alt+g and Alt+s open temporary lazygit and shell popups; Alt+z zooms a pane.
 
-In the PiG tab, Alt+Left, Alt+Right, Alt+h, and Alt+l reach PiG for interaction navigation. In other tabs, these shortcuts select panes.
+In the LLM tab, Alt+Left, Alt+Right, Alt+h, and Alt+l reach the harness for interaction navigation. In other tabs, these shortcuts select panes.
 
 ```bash
 btide --reload  # Inside tmux: restore missing tabs without restarting live applications
@@ -143,7 +153,7 @@ btide kill-server  # Stop all BTIDE sessions; load current config on the next la
 btide --help
 ```
 
-Existing sessions keep their running layout. Start a fresh session to apply layout changes. Project session names derive from the sanitized directory basename, so projects with the same basename share a session.
+Existing sessions keep their running layout. BTIDE renames an existing PiG tab to LLM on the next launch or `--reload` without restarting its application. Start a fresh session to apply other layout changes or to use the configurable command in an older pane. Project session names derive from the sanitized directory basename, so projects with the same basename share a session.
 
 By default BTIDE attaches in the current terminal. First launch creates `~/.config/btide/config.yml`:
 
@@ -163,7 +173,7 @@ Middle-click (M3) a Neovim buffer tab to close that buffer. Unsaved changes use 
 
 Included language servers: `bashls`, `gopls`, `jsonls`, `lua_ls`, `marksman`, `pyright`, and `ruff`. Go and Python debugging use Delve and debugpy. Formatters and other tools are listed in `config/nvim-tools.json`. Inspect them with `:Lazy`, `:Mason`, `:LspInfo`, and `:ConformInfo`; add extras with `:LazyExtras`.
 
-Ctrl+a in normal mode selects all text in linewise visual mode, equivalent to `ggVG`. Ctrl+f searches the current buffer; Ctrl+h opens a whole-buffer substitution with confirmation.
+Ctrl+a in normal mode copies the entire buffer to the system clipboard using `:%y+`. Ctrl+f searches the current buffer; Ctrl+h opens a whole-buffer substitution with confirmation.
 
 The `d` operator discards deleted text in normal and visual modes, including `dd` for a line. It leaves the clipboard and yank registers unchanged. Use `y` or `"+y` to copy text before deletion.
 
@@ -231,7 +241,7 @@ bash -n bootstrap.sh install.sh uninstall.sh config/btide.sh
 shellcheck -S warning config/btide.sh
 ```
 
-Tests use isolated homes and mocked downloads; tmux/editor integration tests run when prerequisites are available. Full network provisioning, real distribution package transactions, authenticated PiG sessions, and aarch64 execution require separate validation.
+Tests use isolated homes and mocked downloads; tmux/editor integration tests run when prerequisites are available. Full network provisioning, real distribution package transactions, authenticated Spore sessions, and aarch64 execution require separate validation.
 
 ## License
 

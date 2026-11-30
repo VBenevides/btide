@@ -27,7 +27,9 @@ from system_tools import check_managed_tools, ensure_compatible_tools
 
 VERSIONS = json.loads((ROOT / "versions.json").read_text())
 OURO_REPO = "https://github.com/VBenevides/Ouro"
-PIG_PLUGINS_REPO = "https://github.com/VBenevides/pig-plugins"
+SPORE_INSTALLER = (
+    "https://raw.githubusercontent.com/VBenevides/spore/main/scripts/get_spore.sh"
+)
 
 
 def run(args, **kwargs):
@@ -597,25 +599,39 @@ class Setup:
         if self.ouro_version() != remote:
             raise RuntimeError(f"Ouro installation failed: expected version {remote}")
 
-    def install_pig_plugins(self):
-        # Reuse an existing executable, as the launcher does; otherwise run the upstream installer.
+    def install_ouro_skill(self):
+        # Spore discovers global skills at ~/.spore/skills/<name>/SKILL.md.
+        ouro = shutil.which("ouro", path=self.env["PATH"])
+        if not ouro:
+            raise RuntimeError("ouro executable not found")
+        result = subprocess.run(
+            [ouro, "skill"],
+            env=self.env,
+            text=True,
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        target = self.home / ".spore/skills/ouro-quality"
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "SKILL.md").write_text(result.stdout)
+
+    def install_spore(self):
+        # Reuse an existing executable, as the launcher does; otherwise run the upstream curl installer.
         if any(
             os.access(path, os.X_OK)
-            for path in (self.bin / "pig-plugins", self.home / "pig/bin/pig-plugins")
+            for path in (self.bin / "spore", self.home / ".spore/bin/spore")
         ):
-            print("pig-plugins is already installed.")
+            print("spore is already installed.")
             return
-        with tempfile.TemporaryDirectory(prefix="btide-pig-plugins-") as temporary:
-            checkout = Path(temporary) / "pig-plugins"
-            self.clone(PIG_PLUGINS_REPO, str(checkout))
-            run(
-                ["sh", str(checkout / "scripts/install.sh")],
-                env=self.env,
-                stdin=subprocess.DEVNULL,
-                timeout=3600,
-            )
-        if not os.access(self.bin / "pig-plugins", os.X_OK):
-            raise RuntimeError("pig-plugins executable not found after installation")
+        run(
+            ["bash", "-c", f"set -o pipefail; curl -fsSL {SPORE_INSTALLER} | bash"],
+            env=self.env,
+            stdin=subprocess.DEVNULL,
+            timeout=3600,
+        )
+        if not os.access(self.bin / "spore", os.X_OK):
+            raise RuntimeError("spore executable not found after installation")
 
     def check(self):
         self.validate_paths()
@@ -876,7 +892,8 @@ def main():
             setup.install_editor()
             setup.install_ranger()
             setup.install_ouro()
-            setup.install_pig_plugins()
+            setup.install_ouro_skill()
+            setup.install_spore()
             setup.check()
         # Keep one recent backup per path; the pruning command handles the rest.
         maintenance.prune_backups(setup.home)
